@@ -37,6 +37,7 @@ RSpec.describe Legion::Settings::Extensions::Normalizer do
       expect(result[:mcp_tier]).to eq(0)
       expect(result[:mcp_category]).to eq('inference')
       expect(result[:trigger_words]).to eq(%w[read file])
+      expect(result[:trigger_sources]).to eq(extension: [], runner: [], function: [], declared: %w[read file])
       expect(result[:tags]).to eq(%w[filesystem io])
       expect(result[:source]).to eq(:discovery)
       expect(result[:confidence]).to eq(0.95)
@@ -60,6 +61,7 @@ RSpec.describe Legion::Settings::Extensions::Normalizer do
       expect(result[:mcp_tier]).to be_nil
       expect(result[:mcp_category]).to be_nil
       expect(result[:trigger_words]).to eq([])
+      expect(result[:trigger_sources]).to eq(extension: [], runner: [], function: [], declared: [])
       expect(result[:tags]).to eq([])
       expect(result[:source]).to eq(:unknown)
       expect(result[:confidence]).to be_nil
@@ -107,6 +109,176 @@ RSpec.describe Legion::Settings::Extensions::Normalizer do
     it 'does not include unknown extra fields' do
       result = described_class.normalize_tool('t', { unknown_field: 'value' })
       expect(result).not_to have_key(:unknown_field)
+    end
+
+    it 'keeps function identity separate from trigger provenance' do
+      tool_class = Class.new do
+        def self.call(**)
+          { result: 'ok' }
+        end
+      end
+      schema = { type: 'object', properties: { key: { type: 'string' } } }
+      metadata = {
+        description: 'List records', input_schema: schema, tool_class: tool_class,
+        extension: 'lex-sample', runner: 'records', function: :list,
+        deferred: true, sticky: false, mcp_tier: 1, mcp_category: 'service',
+        tags: [:records], source: :discovery, confidence: 0.9, hit_count: 4, miss_count: 1,
+        trigger_sources: { function: ['fetch records'] }
+      }
+
+      result = described_class.normalize_tool('legion.sample_records_list', metadata)
+
+      expect(result.except(:trigger_sources, :trigger_words)).to eq(
+        name: 'legion.sample_records_list', description: 'List records',
+        input_schema: schema, tool_class: tool_class, dispatch_type: :class_call,
+        extension: 'lex-sample', runner: 'records', function: 'list',
+        deferred: true, sticky: false, mcp_tier: 1, mcp_category: 'service',
+        tags: ['records'], source: :discovery, confidence: 0.9, hit_count: 4, miss_count: 1
+      )
+      expect(result[:tool_class]).to equal(tool_class)
+      expect(result[:trigger_sources]).to eq(extension: [], runner: [], function: ['fetch records'], declared: [])
+      expect(result[:trigger_words]).to eq(['fetch records'])
+    end
+  end
+
+  describe '.normalize_tool_trigger_metadata' do
+    it 'normalizes all four trigger source buckets without mutating producer input' do
+      phrase = +'  Ｃａｆé Records_2  '
+      sources = {
+        extension: [:sample], runner: [+'Records'],
+        function: [phrase], declared: [:manual]
+      }
+
+      result = described_class.normalize_tool_trigger_metadata(metadata: { trigger_sources: sources })
+
+      expect(result).to eq(
+        trigger_sources: { extension: ['sample'], runner: ['Records'], function: ['  Ｃａｆé Records_2  '], declared: ['manual'] },
+        trigger_words:   ['sample', 'Records', '  Ｃａｆé Records_2  ', 'manual']
+      )
+      expect(sources).to eq(extension: [:sample], runner: ['Records'], function: ['  Ｃａｆé Records_2  '], declared: [:manual])
+      expect(sources).not_to be_frozen
+      expect(sources[:function]).not_to be_frozen
+      expect(phrase).not_to be_frozen
+
+      phrase.replace('changed')
+      sources[:function] << 'added'
+      sources[:runner].first.replace('changed runner')
+      expect(result[:trigger_sources][:function]).to eq(['  Ｃａｆé Records_2  '])
+      expect(result[:trigger_sources][:runner]).to eq(['Records'])
+      expect(result[:trigger_words]).to eq(['sample', 'Records', '  Ｃａｆé Records_2  ', 'manual'])
+    end
+
+    it 'accepts frozen source metadata without modifying it' do
+      sources = { function: [:status, 'status'].freeze }.freeze
+
+      result = described_class.normalize_tool_trigger_metadata(metadata: { trigger_sources: sources }.freeze)
+
+      expect(result).to eq(
+        trigger_sources: { extension: [], runner: [], function: ['status'], declared: [] },
+        trigger_words:   ['status']
+      )
+      expect(sources[:function]).to eq([:status, 'status'])
+    end
+
+    it 'derives trigger_words as the stable union of source buckets' do
+      sources = {
+        declared: ['manual', 'list records'], function: ['list records', :sample, 'list records'],
+        runner: ['records', :sample], extension: [:sample, 'Sample', 'sample']
+      }
+
+      result = described_class.normalize_tool_trigger_metadata(metadata: { trigger_sources: sources })
+
+      expect(result[:trigger_sources]).to eq(
+        extension: %w[sample Sample], runner: %w[records sample],
+        function: ['list records', 'sample'], declared: ['manual', 'list records']
+      )
+      expect(result[:trigger_words]).to eq(['sample', 'Sample', 'records', 'list records', 'manual'])
+    end
+
+    [
+      [nil, []],
+      ['List Records', ['List Records']],
+      [:status, ['status']],
+      [42, ['42']],
+      [[:sample, 'sample', 'List Records'], ['sample', 'List Records']]
+    ].each do |input, expected|
+      it "classifies legacy trigger_words as declared without inventing ownership: #{input.inspect}" do
+        result = described_class.normalize_tool_trigger_metadata(metadata: { trigger_words: input })
+
+        expect(result).to eq(
+          trigger_sources: { extension: [], runner: [], function: [], declared: expected },
+          trigger_words:   expected
+        )
+      end
+    end
+
+    it 'owns legacy trigger strings independently of the producer' do
+      word = +'legacy'
+      input = [word]
+
+      result = described_class.normalize_tool_trigger_metadata(metadata: { trigger_words: input })
+      word.replace('changed')
+      input << 'added'
+
+      expect(result[:trigger_sources][:declared]).to eq(['legacy'])
+      expect(result[:trigger_words]).to eq(['legacy'])
+    end
+
+    it 'preserves an explicitly empty provenance object' do
+      result = described_class.normalize_tool('legion.sample_records_list', {
+                                                extension: 'lex-sample', runner: 'records', function: 'list',
+                                              trigger_sources: {}
+                                              })
+
+      expect(result[:trigger_sources]).to eq(extension: [], runner: [], function: [], declared: [])
+      expect(result[:trigger_words]).to eq([])
+    end
+
+    it 'accepts agreeing effective words after normalization and deduplication' do
+      result = described_class.normalize_tool_trigger_metadata(metadata: {
+                                                                 trigger_sources: { extension: [:sample], function: ['list records'] },
+                                                                 trigger_words:   [:sample, 'sample', 'list records']
+                                                               })
+
+      expect(result[:trigger_words]).to eq(['sample', 'list records'])
+      expect(result[:trigger_sources]).to eq(
+        extension: ['sample'], runner: [], function: ['list records'], declared: []
+      )
+    end
+
+    [%w[other], %w[records sample], []].each do |words|
+      it "rejects contradictory effective words before registration: #{words.inspect}" do
+        expect do
+          described_class.normalize_tool_trigger_metadata(metadata: {
+                                                            trigger_sources: { extension: ['sample'], runner: ['records'] },
+                                                            trigger_words:   words
+                                                          })
+        end.to raise_error(ArgumentError, /trigger_words.*trigger_sources/)
+      end
+    end
+
+    {
+      nil_sources:       nil,
+      array_sources:     [],
+      string_sources:    'sample',
+      unknown_bucket:    { unknown: ['sample'] },
+      nil_bucket:        { function: nil },
+      string_bucket:     { function: 'sample' },
+      symbol_bucket:     { function: :sample },
+      hash_bucket:       { function: { word: 'sample' } },
+      nil_member:        { function: [nil] },
+      numeric_member:    { function: [1] },
+      nested_member:     { function: [['sample']] },
+      blank_member:      { function: [''] },
+      whitespace_member: { function: [" \t\n "] },
+      blank_symbol:      { function: [:''] },
+      object_member:     { function: [Object.new] }
+    }.each do |label, sources|
+      it "rejects unknown source buckets and malformed phrase containers: #{label}" do
+        expect do
+          described_class.normalize_tool_trigger_metadata(metadata: { trigger_sources: sources })
+        end.to raise_error(ArgumentError, /trigger_sources/)
+      end
     end
   end
 

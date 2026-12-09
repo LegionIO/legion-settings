@@ -1,5 +1,14 @@
 # Legion::Settings Changelog
 
+## [1.4.7] - 2026-12-08
+
+### Added
+- Preserve extension, runner, function, and direct-declaration trigger provenance in normalized tool entries through `normalize_tool_trigger_metadata(metadata:, **)` (#26).
+- Derive the existing `trigger_words` field as a stable, deduplicated projection while retaining legacy trigger-word input handling.
+
+### Fixed
+- Reject malformed or contradictory scoped trigger metadata before replacing a registered tool, without mutating producer-owned arrays or strings.
+
 ## [1.4.5] - 2026-11-01
 
 ### Fixed

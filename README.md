@@ -2,7 +2,7 @@
 
 The process-local, in-memory settings store for the [LegionIO](https://github.com/LegionIO/LegionIO) framework. Loads settings from JSON files, directories, and environment variables into a shared settings tree, exposed through `Legion::Settings[:key]`.
 
-**Version**: 1.4.5
+**Version**: 1.4.7
 
 ## Process-Local Settings Model
 
@@ -169,6 +169,56 @@ their native `settings[:key]` helper.
 
 Settings and overlays are local to the process. Registration does not synchronize
 configuration across processes or provide durable shared state.
+
+### Tool Trigger Metadata
+
+`Legion::Settings::Extensions.register_tool` normalizes trigger metadata into four
+source buckets and a flattened compatibility field:
+
+```ruby
+metadata = Legion::Settings::Extensions::Normalizer.normalize_tool_trigger_metadata(
+  metadata: {
+    trigger_sources: {
+      extension: [:sample],
+      runner: %w[records sample],
+      function: ['list records']
+    }
+  }
+)
+
+metadata[:trigger_sources]
+# => { extension: ['sample'], runner: ['records', 'sample'],
+#      function: ['list records'], declared: [] }
+metadata[:trigger_words]
+# => ['sample', 'records', 'list records']
+```
+
+| Bucket | Producer-supplied meaning |
+|---|---|
+| `extension` | Extension-level declared or default terms |
+| `runner` | Runner terms, including an existing runner-name fallback |
+| `function` | Function-level trigger declarations |
+| `declared` | Legacy/direct terms without more-specific provenance; not necessarily hand-authored |
+
+Structured `trigger_sources` uses these symbol keys and array values containing
+nonblank strings or symbols. Missing buckets become empty arrays; symbols become
+strings, and duplicates within each bucket are removed. An empty source hash stays
+empty rather than inferring terms from tool identity.
+
+`trigger_words` is derived by taking the stable union in extension, runner,
+function, declared order. Existing registrations supplying only `trigger_words`
+retain their array/string coercion and place the deduplicated terms in `declared`.
+Supplying both fields requires their normalized effective lists to agree, including
+order. Invalid buckets/types, blank scoped terms, or conflicting fields raise
+`ArgumentError` before registration replaces an existing entry.
+
+Each registration replaces the complete provenance object, so removed declarations
+do not survive from an earlier entry. Normalization owns copies of trigger arrays
+and strings without mutating or freezing producer input; registry snapshot and
+filter semantics are unchanged. Other tool metadata is untouched.
+
+Settings preserves spelling, case, whitespace and phrase boundaries. Matching,
+tokenization, ranking and admission policy belong to consumers, not this library.
 
 ### Logging Defaults
 
