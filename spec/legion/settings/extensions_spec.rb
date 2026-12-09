@@ -169,6 +169,61 @@ RSpec.describe Legion::Settings::Extensions do
       expect(registry.tools.size).to eq(1)
       expect(registry.find_tool('legion.github_repos_list')[:deferred]).to be true
     end
+
+    it 'replacement removes old trigger sources instead of merging them' do
+      name = 'legion.sample_records_list'
+      registry.register_tool(name, {
+                               function:        'list',
+                               trigger_sources: { extension: ['sample'], function: ['obsolete'] }
+                             })
+      registry.register_tool(name, {
+                               function:        'fetch',
+                               trigger_sources: { runner: ['records'], function: ['current'] }
+                             })
+
+      entry = registry.find_tool(name)
+      expect(entry[:function]).to eq('fetch')
+      expect(entry[:trigger_sources]).to eq(extension: [], runner: ['records'], function: ['current'], declared: [])
+      expect(entry[:trigger_words]).to eq(%w[records current])
+    end
+
+    it 'a failed provenance registration leaves the prior complete entry visible' do
+      name = 'legion.sample_records_list'
+      original = registry.register_tool(name, {
+                                          function: 'list', deferred: true,
+                                          trigger_sources: { function: ['original'] }
+                                        })
+      replacements = [
+        { function: 'delete', trigger_sources: { function: 'invalid' } },
+        { function: 'delete', trigger_sources: { function: ['replacement'] }, trigger_words: ['conflicting'] }
+      ]
+
+      replacements.each do |metadata|
+        expect { registry.register_tool(name, metadata) }.to raise_error(ArgumentError)
+        expect(registry.find_tool(name)).to eq(original)
+      end
+    end
+
+    it 'tool filtering retains source metadata without treating it as execution policy' do
+      registry.register_tool('selected', {
+                               deferred: true, source: :manual, tags: ['metadata'],
+                               trigger_sources: { extension: ['sample'], function: ['fetch records'] }
+                             })
+      registry.register_tool('other', {
+                               deferred: false, source: :discovery, tags: ['other'],
+                               trigger_sources: { function: ['delete records'] }
+                             })
+
+      [{ deferred: true }, { source: :manual }, { tags: ['metadata'] }].each do |criteria|
+        matches = registry.filter_tools(**criteria)
+        expect(matches.map { |entry| entry[:name] }).to eq(['selected'])
+        expect(matches.first[:trigger_sources]).to eq(
+          extension: ['sample'], runner: [], function: ['fetch records'], declared: []
+        )
+        expect(matches.first[:trigger_words]).to eq(['sample', 'fetch records'])
+      end
+      expect(registry.filter_tools(deferred: false).map { |entry| entry[:name] }).to eq(['other'])
+    end
   end
 
   # ================================================================

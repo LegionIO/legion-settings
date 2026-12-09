@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/logging/helper'
+
 module Legion
   module Settings
     module Extensions
@@ -12,6 +14,8 @@ module Legion
       #
       # If a new consumer needs a field, add it here — don't rely on passthrough.
       module Normalizer
+        extend Legion::Logging::Helper
+
         module_function
 
         # -------------------------------------------------------------------
@@ -44,7 +48,7 @@ module Legion
             sticky:        metadata.fetch(:sticky, true) == true,
             mcp_tier:      metadata[:mcp_tier],
             mcp_category:  resolve_string(metadata, :mcp_category),
-            trigger_words: Array(metadata[:trigger_words]).map(&:to_s),
+            **normalize_tool_trigger_metadata(metadata: metadata),
             tags:          Array(metadata[:tags]).map(&:to_s),
             source:        metadata.fetch(:source, :unknown).to_sym,
 
@@ -54,6 +58,45 @@ module Legion
             miss_count:    metadata[:miss_count]
           }
         end
+
+        def normalize_tool_trigger_metadata(metadata:, **)
+          sources = { extension: [], runner: [], function: [], declared: [] }
+
+          if metadata.key?(:trigger_sources)
+            supplied_sources = metadata[:trigger_sources]
+            raise ArgumentError, 'trigger_sources must be a Hash' unless supplied_sources.is_a?(Hash)
+
+            supplied_sources.each do |source, words|
+              raise ArgumentError, "unknown trigger_sources bucket: #{source.inspect}" unless sources.key?(source)
+
+              sources[source] = normalize_scoped_tool_trigger_words(source: source, words: words)
+            end
+          else
+            sources[:declared] = Array(metadata[:trigger_words]).map { |word| word.to_s.dup }.uniq
+          end
+
+          words = sources.values.flatten(1).uniq
+          if metadata.key?(:trigger_sources) && metadata.key?(:trigger_words) &&
+             Array(metadata[:trigger_words]).map(&:to_s).uniq != words
+            raise ArgumentError, 'trigger_words must match the derived trigger_sources union'
+          end
+
+          { trigger_sources: sources, trigger_words: words }
+        end
+
+        def normalize_scoped_tool_trigger_words(source:, words:, **)
+          raise ArgumentError, "trigger_sources[#{source.inspect}] must be an Array" unless words.is_a?(Array)
+
+          words.map do |word|
+            raise ArgumentError, "trigger_sources[#{source.inspect}] entries must be Strings or Symbols" unless word.is_a?(String) || word.is_a?(Symbol)
+
+            text = word.to_s
+            raise ArgumentError, "trigger_sources[#{source.inspect}] entries must not be blank" if text.strip.empty?
+
+            text.dup
+          end.uniq
+        end
+        private_class_method :normalize_scoped_tool_trigger_words
 
         # -------------------------------------------------------------------
         # Runner: a module on an extension that exposes callable functions
