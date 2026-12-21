@@ -4,38 +4,60 @@ require 'spec_helper'
 require 'tmpdir'
 require 'fileutils'
 require 'timeout'
-require 'legion/crypt/lease_manager'
-require 'legion/crypt/settings'
 require 'legion/settings/resolver'
 
 RSpec.describe 'Settings lease resolution transactions' do
-  let(:manager) { Legion::Crypt::LeaseManager.instance }
-  let(:vault_client) { double('Vault client') }
+  let(:manager) { double('host lease manager') }
+  let(:leases) { {} }
+  let(:references) { [] }
+  let(:lease_lock) { Mutex.new }
   let(:tmpdir) { Dir.mktmpdir('legion_lease_resolution') }
   let(:config_file) { File.join(tmpdir, 'settings.json') }
 
   before do
     Legion::Settings.reset!
-    Legion::Settings.register_library(:crypt, Legion::Crypt::Settings.default)
-    manager.reset!
-    manager.start({}, vault_client: vault_client)
+    stub_const('Legion::Crypt', Module.new)
+    stub_const('Legion::Crypt::LeaseManager', Class.new)
+    allow(Legion::Crypt::LeaseManager).to receive(:instance).and_return(manager)
     allow(Legion::Crypt).to receive(:vault_connected?).and_return(false)
+    # The host supplies lease values and publishes the resolver's proposal.
+    # Keep the selected paths and binding objects so rotations exercise Settings.
+    allow(manager).to receive(:update_settings_refs) do |settings:, publish:, &prepare|
+      lease_lock.synchronize do
+        proposal = prepare.call(->(name:, key:) { leases.dig(name, key) })
+        proposal.fetch(:assignments).each do |assignment|
+          assignment.fetch(:container)[assignment.fetch(:key)] = assignment.fetch(:value)
+        end
+        publish.call(proposal)
+        expect(settings).to equal(Legion::Settings.loader.to_hash)
+        references.reject! { |ref| proposal.fetch(:paths).include?(ref.fetch(:path)) }
+        references.concat(proposal.fetch(:references))
+        proposal
+      end
+    end
     allow(Dir).to receive(:pwd).and_return(tmpdir)
     ENV.delete('LEGION_LEASE_SPEC_SECRET')
   end
 
   after do
-    manager.shutdown
-    manager.reset!
     Legion::Settings.reset!
     ENV.delete('LEGION_LEASE_SPEC_SECRET')
     FileUtils.rm_rf(tmpdir)
   end
 
-  def install_lease(name:, password:)
-    response = double('Vault lease response', lease_id: nil, lease_duration: 3600,
-                                             renewable?: false, data: { password: password })
-    manager.register_dynamic_lease(name: name, path: "database/creds/#{name}", response: response, settings_refs: [])
+  def install_lease(name:, password:, **)
+    lease_lock.synchronize do
+      leases[name.to_s] = { 'password' => password }
+      references.each do |ref|
+        next unless ref.fetch(:name) == name.to_s
+
+        path = ref.fetch(:path)
+        target = path[0...-1].reduce(Legion::Settings.loader.to_hash) { |container, key| container.fetch(key) }
+        value = leases.fetch(name.to_s).fetch(ref.fetch(:key))
+        target[path.last] = value
+        ref.fetch(:binding)[:value] = value
+      end
+    end
   end
 
   def write_credentials(values:)
@@ -199,7 +221,9 @@ RSpec.describe 'Settings lease resolution transactions' do
     install_lease(name: :a, password: 'a-next')
 
     expect(Legion::Settings[:credentials][:clients]).to eq([{ 'db.password': 'a-next' }, [{ password: 'a-next' }]])
-    expect(manager.push_to_settings(:a)).to eq(2)
+    expect(references.map { |ref| ref.fetch(:path) }).to contain_exactly(
+      [:credentials, :clients, 0, :'db.password'], [:credentials, :clients, 1, 0, :password]
+    )
   end
 
   it 'keeps standalone source ownership separate when a resolved hash is duplicated' do
@@ -346,25 +370,16 @@ RSpec.describe 'Settings lease resolution transactions' do
       expect(Legion::Settings[:credentials][:password]).to eq('a-from-callback')
     end
 
-    it 'restores values and old references when publication fails' do
+    it 'keeps the active loader and its lease references when reload publication fails' do
       install_lease(name: :a, password: 'a-first')
       install_lease(name: :b, password: 'b-first')
       load_credentials(values: { password: 'lease://a#password' })
-      settings = Legion::Settings.loader.to_hash
-      destination = Legion::Settings[:credentials]
-      binding = { value: 'b-first' }
-      publication = proc { raise IOError, 'publication failed' }
+      original_loader = Legion::Settings.loader
+      write_credentials(values: { password: 'lease://b#password' })
+      allow(Legion::Settings).to receive(:diff_settings).and_raise(IOError, 'publication failed')
 
-      expect do
-        manager.update_settings_refs(settings: settings, publish: publication) do |fetch|
-          {
-            paths:       [%i[credentials password]],
-            assignments: [{ container: destination, key: :password, value: fetch.call(name: :b, key: :password) }],
-            references:  [{ name: :b, key: :password, path: %i[credentials password], binding: binding }]
-          }
-        end
-      end.to raise_error(IOError)
-
+      expect { Legion::Settings.reload! }.to raise_error(IOError, 'publication failed')
+      expect(Legion::Settings.loader).to equal(original_loader)
       expect(Legion::Settings[:credentials][:password]).to eq('a-first')
       install_lease(name: :b, password: 'b-next')
       expect(Legion::Settings[:credentials][:password]).to eq('a-first')

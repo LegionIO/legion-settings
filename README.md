@@ -2,7 +2,7 @@
 
 The process-local, in-memory settings store for the [LegionIO](https://github.com/LegionIO/LegionIO) framework. Loads settings from JSON files, directories, and environment variables into a shared settings tree, exposed through `Legion::Settings[:key]`.
 
-**Version**: 1.4.7
+**Version**: 1.4.9
 
 ## Process-Local Settings Model
 
@@ -126,7 +126,7 @@ Array values act as fallback chains — the first non-nil result wins:
 
 Call `Legion::Settings.resolve_secrets!` to resolve all URIs in-place. In the LegionIO boot sequence this is called automatically after `Legion::Crypt.start`. The `env://` scheme works even when Vault is not connected.
 
-Lease integration requires **legion-crypt 1.5.38 or newer** with **legion-settings 1.4.4 or newer**. Settings keeps Crypt optional, so environment and literal-only resolution work without Crypt. Crypt 1.5.39 and newer require Settings as a runtime dependency.
+`legion-crypt` depends on `legion-settings`. Settings loads and runs its test suite independently. A host using `lease://` must load **legion-crypt 1.5.38 or newer** with **legion-settings 1.4.4 or newer**. Without a lease provider, the resolver still tries environment and literal fallbacks.
 
 Only the winning lease in a fallback chain can rotate its destination. A winning environment, Vault, or literal value—including `false`—does not subscribe unused leases. Nested hashes and arrays use typed paths, so array indexes and keys containing dots are preserved.
 
@@ -248,7 +248,9 @@ When `transport.enabled` is `true`, log events and unhandled exceptions are publ
 ## Requirements
 
 - Ruby >= 3.4
-- `legion-json`
+- `concurrent-ruby` >= 1.2
+- `legion-json` >= 1.2.0
+- `legion-logging` >= 1.5.0
 
 ## License
 
