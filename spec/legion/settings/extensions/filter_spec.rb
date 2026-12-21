@@ -96,6 +96,34 @@ RSpec.describe Legion::Settings::Extensions::Filter do
       expect(result.first[:name]).to eq('chat')
     end
 
+    it 'filters by extension with the lex- prefix omitted' do
+      result = described_class.apply_tool_filters(tools, { extension: 'github' })
+      expect(result.size).to eq(2)
+    end
+
+    it 'matches tools whose extension is stored bare' do
+      bare = [tool_entry('x', extension: 'github')]
+      result = described_class.apply_tool_filters(bare, { extension: 'lex-github' })
+      expect(result.size).to eq(1)
+    end
+
+    it 'does not conflate lex-foo_bar and lex-foo-bar' do
+      mixed = [tool_entry('flat', extension: 'lex-foo_bar'), tool_entry('nested', extension: 'lex-foo-bar')]
+      result = described_class.apply_tool_filters(mixed, { extension: 'lex-foo-bar' })
+      expect(result.map { |t| t[:name] }).to eq(['nested'])
+    end
+
+    it 'keeps tools whose extension entry is absent when filtering by state' do
+      result = described_class.apply_tool_filters(tools, { state: :running }, extension_store: extension_store)
+      expect(result.map { |t| t[:name] }).to contain_exactly('chat', 'embed', 'invoke')
+    end
+
+    it 'drops only tools whose extension entry exists in a different state' do
+      extension_store.register('lex-github', state: :stopped)
+      result = described_class.apply_tool_filters(tools, { state: :running }, extension_store: extension_store)
+      expect(result.map { |t| t[:name] }).to eq(['invoke'])
+    end
+
     it 'does not mutate the original entries' do
       original_size = tools.size
       described_class.apply_tool_filters(tools, { extension: 'lex-github' })

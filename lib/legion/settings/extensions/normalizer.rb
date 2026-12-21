@@ -252,25 +252,35 @@ module Legion
           value&.to_s
         end
 
-        # Derive segments from the published gem name. No magic, no lookup tables.
+        # Derive segments from the published gem name.
         #
         # Rules (matching Ruby gem → module conventions):
         #   dash '-'       = module boundary:   lex-agentic-learning → ['agentic', 'learning'] → Agentic::Learning
         #   underscore '_' = CamelCase inside:  lex-microsoft_teams  → ['microsoft_teams']     → MicrosoftTeams
         #
+        # COMPOUND_SUFFIXES holds the small set of published gem names whose
+        # dash-separated segments map to a single underscored namespace part.
+        # This table MUST stay in sync with LegionIO's
+        # Legion::Extensions::Helpers::Segments::COMPOUND_SUFFIXES — the
+        # vector list in spec/legion/settings/extensions/normalizer_spec.rb
+        # is shared with LegionIO's segments_spec for that reason.
+        #
         # Examples:
         #   lex-github              → ['github']                       → Legion::Extensions::Github
         #   lex-agentic-learning    → ['agentic', 'learning']          → Legion::Extensions::Agentic::Learning
         #   lex-llm-openai          → ['llm', 'openai']               → Legion::Extensions::Llm::Openai
-        #   lex-llm-azure-foundry   → ['llm', 'azure', 'foundry']     → Legion::Extensions::Llm::Azure::Foundry
-        #   lex-llm-azure_foundry   → ['llm', 'azure_foundry']        → Legion::Extensions::Llm::AzureFoundry
+        #   lex-llm-azure-foundry   → ['llm', 'azure_foundry']        → Legion::Extensions::Llm::AzureFoundry
         #   lex-microsoft_teams     → ['microsoft_teams']              → Legion::Extensions::MicrosoftTeams
+        COMPOUND_SUFFIXES = {
+          %w[llm azure foundry] => %w[llm azure_foundry]
+        }.freeze
+
         def resolve_segments(name, metadata)
           return Array(metadata[:segments]) if metadata[:segments]&.any?
 
           gem = (metadata[:gem_name] || name).to_s
           base = gem.start_with?('lex-') ? gem.sub(/\Alex-/, '') : gem
-          base.split('-')
+          COMPOUND_SUFFIXES.fetch(base.split('-'), base.split('-'))
         end
       end
     end

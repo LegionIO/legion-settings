@@ -1,5 +1,15 @@
 # Legion::Settings Changelog
 
+## [1.4.8] - 2026-12-20
+
+### Added
+- `lex-` prefix-tolerant keying in the extensions catalog: `lex-github` and `github` address the same store entry and filter criterion, while entries preserve the exact registered name (#29).
+
+### Fixed
+- Derive `lex-llm-azure-foundry` as `llm/azure_foundry` (`Llm::AzureFoundry`), in sync with LegionIO's `Helpers::Segments` compound-suffix rule; the previous `llm/azure/foundry` derivation did not match the published gem's namespace (#29).
+- `filter_tools(state: ...)` no longer drops tools whose extension entry is not registered; a tool is now excluded only when its extension exists in a different state (#29).
+- Keep `lex-foo_bar` (flat) and `lex-foo-bar` (nested) distinct under catalog key normalization; no dash/underscore transliteration (#29).
+
 ## [1.4.7] - 2026-12-08
 
 ### Added

@@ -2,6 +2,19 @@
 
 require 'spec_helper'
 
+# Shared vector list — must stay identical to LegionIO's
+# spec/legion/extensions/helpers/segments_spec.rb (issue: segment
+# derivation drift, e.g. lex-llm-azure-foundry).
+SEGMENT_VECTORS = {
+  'lex-llm'               => %w[llm],
+  'lex-llm-plexus'        => %w[llm plexus],
+  'lex-llm-azure-foundry' => %w[llm azure_foundry],
+  'lex-microsoft_teams'   => %w[microsoft_teams],
+  'lex-foo-bar'           => %w[foo bar],
+  'lex-foo_bar'           => %w[foo_bar],
+  'lex-identity-entra'    => %w[identity entra]
+}.freeze
+
 RSpec.describe Legion::Settings::Extensions::Normalizer do
   describe '.normalize_tool' do
     it 'produces complete shape from full metadata' do
@@ -490,11 +503,13 @@ RSpec.describe Legion::Settings::Extensions::Normalizer do
       expect(result[:lex_name]).to eq('agentic_learning')
     end
 
-    it 'handles lex-llm-azure-foundry as three segments (dash = module boundary)' do
+    it 'handles the published lex-llm-azure-foundry as the compound azure_foundry segment' do
+      # The published gem maps to Llm::AzureFoundry (one underscored part),
+      # matching LegionIO's Helpers::Segments::COMPOUND_SUFFIXES.
       result = described_class.normalize_extension('lex-llm-azure-foundry', { gem_name: 'lex-llm-azure-foundry' })
-      expect(result[:segments]).to eq(%w[llm azure foundry])
+      expect(result[:segments]).to eq(%w[llm azure_foundry])
       expect(result[:lex_name]).to eq('llm_azure_foundry')
-      expect(result[:lex_slug]).to eq('llm.azure.foundry')
+      expect(result[:lex_slug]).to eq('llm.azure_foundry')
     end
 
     it 'handles lex-llm-azure_foundry as two segments (underscore = CamelCase)' do
@@ -522,6 +537,30 @@ RSpec.describe Legion::Settings::Extensions::Normalizer do
       expect(result[:llm_required]).to be true
       expect(result[:transport_required]).to be true
       expect(result[:vault_required]).to be false
+    end
+  end
+  describe '.resolve_segments' do
+    SEGMENT_VECTORS.each do |gem_name, expected|
+      it "derives #{gem_name} -> #{expected.inspect}" do
+        expect(described_class.resolve_segments(gem_name, {})).to eq(expected)
+      end
+    end
+
+    it 'keeps the flat and nested foo shapes distinct' do
+      expect(described_class.resolve_segments('lex-foo_bar', {}))
+        .not_to eq(described_class.resolve_segments('lex-foo-bar', {}))
+    end
+
+    it 'honors an explicit :segments override' do
+      expect(described_class.resolve_segments('lex-llm-azure-foundry', { segments: %w[llm azure foundry] }))
+        .to eq(%w[llm azure foundry])
+    end
+
+    it 'derives azure-foundry lex_name/lex_slug from the compound segment' do
+      result = described_class.normalize_extension('lex-llm-azure-foundry', {})
+      expect(result[:segments]).to eq(%w[llm azure_foundry])
+      expect(result[:lex_name]).to eq('llm_azure_foundry')
+      expect(result[:lex_slug]).to eq('llm.azure_foundry')
     end
   end
 end
