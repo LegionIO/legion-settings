@@ -1,5 +1,11 @@
 # Legion::Settings Changelog
 
+## [1.4.9] - 2026-12-21
+
+### Fixed
+- Run the Settings lease tests without installing `legion-crypt`. Pull request, push and scheduled checks now exercise the same standalone bundle.
+- Test lease selection, rotation and reload publication through the resolver's provider contract without starting a Vault session.
+
 ## [1.4.8] - 2026-12-20
 
 ### Added
