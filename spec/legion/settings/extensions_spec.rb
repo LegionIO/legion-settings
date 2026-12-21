@@ -647,7 +647,7 @@ RSpec.describe Legion::Settings::Extensions do
         tier:       2,
         phase:      1,
         gem_name:   'lex-llm-azure-foundry',
-        const_path: 'Legion::Extensions::Llm::Azure::Foundry',
+        const_path: 'Legion::Extensions::Llm::AzureFoundry',
         runners:    []
       }
     end
@@ -682,12 +682,15 @@ RSpec.describe Legion::Settings::Extensions do
       expect(ext[:lex_slug]).to eq('llm.openai')
     end
 
-    it 'derives 3 segments for lex-llm-azure-foundry (dash = module boundary)' do
+    it 'derives the compound azure_foundry segment for lex-llm-azure-foundry' do
+      # The published gem's namespace is Llm::AzureFoundry (one underscored
+      # part), not Llm::Azure::Foundry — must match LegionIO's
+      # Helpers::Segments::COMPOUND_SUFFIXES.
       registry.register_extension('lex-llm-azure-foundry', llm_azure_foundry)
       ext = registry.find_extension('lex-llm-azure-foundry')
-      expect(ext[:segments]).to eq(%w[llm azure foundry])
+      expect(ext[:segments]).to eq(%w[llm azure_foundry])
       expect(ext[:lex_name]).to eq('llm_azure_foundry')
-      expect(ext[:lex_slug]).to eq('llm.azure.foundry')
+      expect(ext[:lex_slug]).to eq('llm.azure_foundry')
     end
 
     it 'derives single segment for lex-microsoft_teams (underscore = CamelCase)' do

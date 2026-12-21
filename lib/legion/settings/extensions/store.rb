@@ -17,7 +17,7 @@ module Legion
 
         def register(name, metadata = {})
           key = normalize_key(name)
-          entry = metadata.merge(name: key, registered_at: Time.now)
+          entry = metadata.merge(name: name.to_s, registered_at: Time.now)
           @map[key] = entry
           entry.freeze
         end
@@ -71,8 +71,12 @@ module Legion
 
         private
 
+        # Canonical map key: the name without its optional lex- prefix, so
+        # 'lex-github' and 'github' address the same entry. Deliberately no
+        # dash/underscore transliteration: lex-foo_bar (flat) and lex-foo-bar
+        # (nested) are distinct gems and must not collide.
         def normalize_key(name)
-          name.to_s
+          name.to_s.delete_prefix('lex-')
         end
       end
     end

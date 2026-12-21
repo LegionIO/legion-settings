@@ -88,15 +88,22 @@ module Legion
           result.select! { |t| Array(t[:tags]).map(&:to_s).intersect?(tags) }
         end
 
+        # A tool is excluded only when its extension entry EXISTS in a
+        # different state. Tools whose extension has not been registered yet
+        # are kept: this filter hides stopped extensions, it must not hide
+        # unregistered ones (boot ordering can lag tool registration).
         def filter_by_extension_state!(result, state, extension_store)
           result.select! do |t|
             ext = extension_store.find(t[:extension])
-            ext && ext[:state] == state
+            ext.nil? || ext[:state] == state
           end
         end
 
+        # Prefix-tolerant comparison: 'lex-github' and 'github' are the same
+        # extension. No dash/underscore transliteration (lex-foo_bar and
+        # lex-foo-bar are distinct gems).
         def normalize(value)
-          value.to_s
+          value.to_s.delete_prefix('lex-')
         end
       end
     end

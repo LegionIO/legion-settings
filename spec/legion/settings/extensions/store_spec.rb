@@ -174,4 +174,46 @@ RSpec.describe Legion::Settings::Extensions::Store do
       expect(store.size).to eq(15)
     end
   end
+  describe 'lex- prefix tolerance' do
+    it 'finds a prefixed entry using the bare name and keeps the exact name' do
+      store.register('lex-github', state: :running)
+      found = store.find('github')
+      expect(found).not_to be_nil
+      expect(found[:name]).to eq('lex-github')
+    end
+
+    it 'finds a bare entry using the prefixed name' do
+      store.register('github', state: :running)
+      expect(store.find('lex-github')).not_to be_nil
+    end
+
+    it 'treats prefixed and bare registration of the same gem as one entry' do
+      store.register('lex-github', state: :discovered)
+      store.register('github', state: :loaded)
+      expect(store.size).to eq(1)
+      expect(store.find('lex-github')[:state]).to eq(:loaded)
+    end
+
+    it 'updates and deletes through either form' do
+      store.register('lex-github', state: :discovered)
+      expect(store.update('github', state: :running)).not_to be_nil
+      expect(store.delete('lex-github')[:name]).to eq('lex-github')
+      expect(store.find('github')).to be_nil
+    end
+
+    it 'preserves the exact registered name on the entry' do
+      store.register('lex-llm-plexus', version: '0.13.0')
+      expect(store.find('llm-plexus')[:name]).to eq('lex-llm-plexus')
+    end
+  end
+
+  describe 'distinct gem non-collision' do
+    it 'keeps lex-foo_bar (flat) and lex-foo-bar (nested) as separate entries' do
+      store.register('lex-foo_bar', const_path: 'Legion::Extensions::FooBar')
+      store.register('lex-foo-bar', const_path: 'Legion::Extensions::Foo::Bar')
+      expect(store.size).to eq(2)
+      expect(store.find('lex-foo_bar')[:const_path]).to eq('Legion::Extensions::FooBar')
+      expect(store.find('lex-foo-bar')[:const_path]).to eq('Legion::Extensions::Foo::Bar')
+    end
+  end
 end
