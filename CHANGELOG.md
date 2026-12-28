@@ -1,5 +1,12 @@
 # Legion::Settings Changelog
 
+## [1.4.9] - 2026-12-28
+
+### Fixed
+- Resolve nested request overlays against loaded settings in layer order so a nil reset cannot reintroduce an older enrollment, approval or case array when a later layer replaces it.
+- Preserve the merged overlay inspection API, block restoration and thread isolation without mutating global settings.
+- Run lease integration regressions through the current session-owned lifecycle and real reference-binding consumer using an isolated HTTP test adapter.
+
 ## [1.4.8] - 2026-12-20
 
 ### Added

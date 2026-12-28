@@ -170,6 +170,30 @@ RSpec.describe Legion::Settings do
       end
     end
 
+    it 'applies nested reset boundaries before replacing a loaded global contract' do
+      original = {
+        enrollment: { trial: 'old', job: { cases: ['old-case'] }, route: { model: 'old-model' } },
+        successor:  { cases: ['old-case'], approval: 'old-approval' },
+        actor:      { interval: 10 }
+      }
+      replacement = {
+        enrollment: { trial: 'new', route: { model: 'new-model' } },
+        successor:  { cases: ['new-case'] }
+      }
+      described_class.merge_settings(:overlay_contract, original)
+
+      described_class.with_overlay(overlay_contract: { enrollment: nil, successor: nil }) do
+        expect(described_class[:overlay_contract]).to eq(original.merge(enrollment: nil, successor: nil))
+        described_class.with_overlay(overlay_contract: replacement) do
+          expect(described_class[:overlay_contract]).to eq(original.merge(replacement))
+          expect(Thread.new { described_class[:overlay_contract] }.value).to eq(original)
+        end
+        expect(described_class[:overlay_contract]).to eq(original.merge(enrollment: nil, successor: nil))
+      end
+
+      expect(described_class[:overlay_contract]).to eq(original)
+    end
+
     it 'restores original value after the block' do
       described_class.merge_settings('mymod2', { host: 'localhost' })
       described_class.with_overlay(mymod2: { host: 'override' }) { nil }

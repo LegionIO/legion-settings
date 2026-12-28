@@ -4,42 +4,61 @@ require 'spec_helper'
 require 'tmpdir'
 require 'fileutils'
 require 'timeout'
+require 'legion/crypt'
 require 'legion/crypt/lease_manager'
-require 'legion/crypt/settings'
 require 'legion/settings/resolver'
 
 RSpec.describe 'Settings lease resolution transactions' do
   let(:manager) { Legion::Crypt::LeaseManager.instance }
-  let(:vault_client) { double('Vault client') }
+  let(:stubs) { Faraday::Adapter::Test::Stubs.new }
   let(:tmpdir) { Dir.mktmpdir('legion_lease_resolution') }
   let(:config_file) { File.join(tmpdir, 'settings.json') }
 
   before do
     Legion::Settings.reset!
     Legion::Settings.register_library(:crypt, Legion::Crypt::Settings.default)
-    manager.reset!
-    manager.start({}, vault_client: vault_client)
+    Legion::Crypt::Vault::ReferenceBindings.reset!
+    Legion::Settings[:crypt][:vault].merge!(enabled: true, token: 'fixture-token', leases: {}, clusters: {})
+    allow(Faraday).to receive(:new).and_wrap_original do |original, **options, &configure|
+      original.call(**options) do |builder|
+        configure.call(builder)
+        builder.adapter :test, stubs
+      end
+    end
+    stubs.get('/v1/sys/health') { http_response(data: { initialized: true, sealed: false }) }
+    stubs.get('/v1/auth/token/lookup-self') do
+      http_response(data: { ttl: 3600, renewable: false, explicit_max_ttl: 0, policies: [], path: '' })
+    end
+    Legion::Crypt::Vault.start
     allow(Legion::Crypt).to receive(:vault_connected?).and_return(false)
     allow(Dir).to receive(:pwd).and_return(tmpdir)
     ENV.delete('LEGION_LEASE_SPEC_SECRET')
   end
 
   after do
-    manager.shutdown
-    manager.reset!
+    Legion::Crypt::Vault.active_session(cluster_name: nil)&.destroy_everything!
+    Legion::Crypt::Vault.slots.clear
+    Legion::Crypt::Vault::ReferenceBindings.reset!
     Legion::Settings.reset!
     ENV.delete('LEGION_LEASE_SPEC_SECRET')
     FileUtils.rm_rf(tmpdir)
   end
 
+  def http_response(data:)
+    [200, { 'Content-Type' => 'application/json' }, Legion::JSON.dump(data)]
+  end
+
   def install_lease(name:, password:)
-    response = double('Vault lease response', lease_id: nil, lease_duration: 3600,
-                                             renewable?: false, data: { password: password })
-    manager.register_dynamic_lease(name: name, path: "database/creds/#{name}", response: response, settings_refs: [])
+    path = "database/creds/#{name}"
+    stubs.get("/v1/#{path}") do
+      http_response(data: { lease_id: nil, lease_duration: 3600, renewable: false, data: { password: password } })
+    end
+    session = Legion::Crypt::Vault.active_session(cluster_name: nil)
+    expect(session.reissue_lease(name, path: path)).to be(true)
   end
 
   def write_credentials(values:)
-    File.write(config_file, Legion::JSON.dump({ credentials: values }))
+    File.write(config_file, Legion::JSON.dump({ crypt: Legion::Settings[:crypt], credentials: values }))
   end
 
   def load_credentials(values:)
