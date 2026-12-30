@@ -1,5 +1,11 @@
 # Legion::Settings Changelog
 
+## [1.4.10] - 2026-12-30
+
+### Fixed
+- Preserve explicit false, zero and empty overlay values, selecting symbol keys by presence when both spellings exist.
+- Apply nested overlays against loaded settings in order so nil reset boundaries discard old keys and arrays without changing the shared base or enclosing scope.
+
 ## [1.4.9] - 2026-12-21
 
 ### Fixed

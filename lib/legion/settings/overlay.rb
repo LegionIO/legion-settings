@@ -27,7 +27,7 @@ module Legion
         # @return the return value of the block
         def with_overlay(overrides)
           previous = Thread.current[THREAD_KEY]
-          Thread.current[THREAD_KEY] = deep_merge(previous || {}, overrides)
+          Thread.current[THREAD_KEY] = [*previous, overrides.dup]
           yield
         ensure
           Thread.current[THREAD_KEY] = previous
@@ -37,7 +37,10 @@ module Legion
         #
         # @return [Hash, nil]
         def current_overlay
-          Thread.current[THREAD_KEY]
+          layers = Thread.current[THREAD_KEY]
+          return unless layers
+
+          layers.reduce({}) { |merged, overrides| Legion::Settings::DeepMerge.deep_merge(merged, overrides) }
         end
 
         # Returns true when a thread-local overlay is active.
@@ -59,18 +62,32 @@ module Legion
         # @param key [Symbol, String]
         # @return [Object, nil]
         def overlay_for(key)
-          overlay = Thread.current[THREAD_KEY]
+          overlay = current_overlay
           return nil unless overlay
 
           sym_key = key.to_sym
           str_key = key.to_s
-          overlay[sym_key] || overlay[str_key]
+          overlay.key?(sym_key) ? overlay[sym_key] : overlay[str_key]
         end
 
-        private
+        # Apply each layer to the loaded value before considering the next.
+        # Flattening first loses nil reset boundaries and revives global keys.
+        def resolve(key:, base:, **)
+          layers = Thread.current[THREAD_KEY]
+          return base unless layers
 
-        def deep_merge(base, overrides)
-          DeepMerge.deep_merge(base, overrides)
+          symbol = key.to_sym
+          string = key.to_s
+          layers.reduce(base) do |current, overrides|
+            next current unless overrides.key?(symbol) || overrides.key?(string)
+
+            value = overrides.key?(symbol) ? overrides[symbol] : overrides[string]
+            if current.is_a?(Hash) && value.is_a?(Hash)
+              Legion::Settings::DeepMerge.deep_merge(current, value)
+            else
+              value
+            end
+          end
         end
       end
     end
