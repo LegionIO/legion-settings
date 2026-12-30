@@ -1,5 +1,11 @@
 # Legion::Settings Changelog
 
+## [1.4.11] - 2026-12-30
+
+### Fixed
+- Use fully qualified Legion constant paths for overlay resolution, scoped entry and cleanup.
+- Retain the existing private positional `deep_merge_for_overlay(base, overlay)` operation using the shared deep-merge implementation.
+
 ## [1.4.10] - 2026-12-30
 
 ### Fixed

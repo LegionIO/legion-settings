@@ -11,6 +11,14 @@ RSpec.describe Legion::Settings do
   it 'has a version number' do
     expect(Legion::Settings::VERSION).not_to be nil
   end
+
+  it 'retains the private positional overlay merge operation without mutating its inputs' do
+    base = { branch: { cases: ['base'], enabled: true } }
+    overlay = { branch: { cases: %w[base request], enabled: false } }
+    expect(described_class.send(:deep_merge_for_overlay, base, overlay)).to eq(overlay)
+    expect(base).to eq(branch: { cases: ['base'], enabled: true })
+    expect(described_class.singleton_class.private_method_defined?(:deep_merge_for_overlay)).to be true
+  end
 end
 
 require File.join(File.dirname(__FILE__), 'helpers')
