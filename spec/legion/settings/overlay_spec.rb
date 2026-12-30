@@ -239,6 +239,8 @@ RSpec.describe Legion::Settings do
     end
 
     it 'keeps concurrent overlays independent from each other and the loaded base' do
+      release = nil
+      worker = nil
       described_class.merge_settings(:overlay_thread, { value: 'base', cases: ['old'] })
       ready = Queue.new
       release = Queue.new
@@ -258,7 +260,7 @@ RSpec.describe Legion::Settings do
       expect(worker.value).to eq(value: false, cases: %w[old new])
       expect(described_class[:overlay_thread]).to eq(value: 'base', cases: ['old'])
     ensure
-      release << true
+      release&.push(true)
       worker&.join
     end
 
