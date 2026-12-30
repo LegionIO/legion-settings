@@ -62,17 +62,11 @@ module Legion
         load if @loader.nil?
 
         # Fast path: skip overlay resolution when no overlay is active
-        return @loader[key] unless Overlay.active?
+        return @loader[key] unless Legion::Settings::Overlay.active?
 
-        overlay_val = Overlay.overlay_for(key)
-        base_val = @loader[key]
-        if overlay_val.is_a?(Hash) && base_val.is_a?(Hash)
-          deep_merge_for_overlay(base_val, overlay_val)
-        elsif !overlay_val.nil?
-          overlay_val
-        else
-          base_val
-        end
+        base = @loader[key]
+        resolved = Legion::Settings::Overlay.resolve(key: key, base: base)
+        resolved.nil? ? base : resolved
       rescue NoMethodError, TypeError => e
         logger.debug("Legion::Settings#[] key=#{key} failed: #{e.message}")
         nil
@@ -141,7 +135,7 @@ module Legion
       # @yield the block executed with the overlay active
       # @return the return value of the block
       def with_overlay(overrides, &)
-        Overlay.with_overlay(overrides, &)
+        Legion::Settings::Overlay.with_overlay(overrides, &)
       end
 
       # Load (or reload) the nearest `.legionio.env` file into the settings loader.
@@ -325,7 +319,7 @@ module Legion
         @reload_mutex = nil
         @reload_flag = nil
         @reload_worker = nil
-        Overlay.clear_overlay!
+        Legion::Settings::Overlay.clear_overlay!
       end
 
       def logger
@@ -340,7 +334,7 @@ module Legion
       end
 
       def deep_merge_for_overlay(base, overlay)
-        DeepMerge.deep_merge(base, overlay)
+        Legion::Settings::DeepMerge.deep_merge(base, overlay)
       end
 
       def ensure_loader

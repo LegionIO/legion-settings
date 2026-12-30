@@ -1,5 +1,17 @@
 # Legion::Settings Changelog
 
+## [1.4.11] - 2026-12-30
+
+### Fixed
+- Use fully qualified Legion constant paths for overlay resolution, scoped entry and cleanup.
+- Retain the existing private positional `deep_merge_for_overlay(base, overlay)` operation using the shared deep-merge implementation.
+
+## [1.4.10] - 2026-12-30
+
+### Fixed
+- Preserve explicit false, zero and empty overlay values, selecting symbol keys by presence when both spellings exist.
+- Apply nested overlays against loaded settings in order so nil reset boundaries discard old keys and arrays without changing the shared base or enclosing scope.
+
 ## [1.4.9] - 2026-12-21
 
 ### Fixed

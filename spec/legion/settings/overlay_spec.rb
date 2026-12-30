@@ -170,6 +170,100 @@ RSpec.describe Legion::Settings do
       end
     end
 
+    [false, 0, '', [], nil].each do |value|
+      %i[symbol string].each do |spelling|
+        it "preserves #{value.inspect} through #{spelling} overlay keys" do
+          described_class.loader = Legion::Settings::Loader.new
+          described_class.loader.settings[:overlay_flag] = true
+          key = spelling == :symbol ? :overlay_flag : 'overlay_flag'
+          overrides = { key => value }
+
+          described_class.with_overlay(overrides) do
+            expect(described_class[:overlay_flag]).to eq(value.nil? || value)
+            expect(described_class.dig(:overlay_flag)).to eq(value.nil? || value) # rubocop:disable Style/SingleArgumentDig -- Verify the public dig API.
+            expect(Legion::Settings::Overlay.overlay_for(:overlay_flag)).to eq(value)
+            expect(Legion::Settings::Overlay.current_overlay).to eq(overrides)
+          end
+          expect(described_class[:overlay_flag]).to be true
+          expect(overrides).to eq(key => value)
+        end
+      end
+    end
+
+    it 'prefers present symbol keys, including false and nil, and leaves omitted keys alone' do
+      described_class.loader = Legion::Settings::Loader.new
+      described_class.loader.settings[:overlay_flag] = true
+      [false, nil].each do |value|
+        described_class.with_overlay({ overlay_flag: value, 'overlay_flag' => true }) do
+          expect(described_class[:overlay_flag]).to eq(value.nil? || value)
+          expect(Legion::Settings::Overlay.overlay_for('overlay_flag')).to eq(value)
+        end
+      end
+      described_class.with_overlay(other: false) { expect(described_class[:overlay_flag]).to be true }
+    end
+
+    it 'restores an outer false overlay after normal and exceptional child scopes' do
+      described_class.with_overlay(overlay_flag: false) do
+        expect(described_class.with_overlay(overlay_flag: true) { :result }).to eq(:result)
+        expect(described_class[:overlay_flag]).to be false
+        expect do
+          described_class.with_overlay(overlay_flag: true) { raise 'boom' }
+        end.to raise_error(RuntimeError, 'boom')
+        expect(described_class[:overlay_flag]).to be false
+      end
+      expect(Legion::Settings::Overlay.current_overlay).to be_nil
+    end
+
+    it 'applies nested reset boundaries before replacing a loaded global contract' do
+      original = {
+        enrollment: { trial: 'old', job: { cases: ['old-case'] }, route: { model: 'old-model' } },
+        successor:  { cases: ['old-case'], approval: 'old-approval' },
+        actor:      { interval: 10 }
+      }
+      replacement = {
+        enrollment: { trial: 'new', route: { model: 'new-model' }, enabled: false },
+        successor:  { cases: [] }
+      }
+      described_class.merge_settings(:overlay_contract, original)
+
+      described_class.with_overlay(overlay_contract: { enrollment: nil, successor: nil }) do
+        expect(described_class[:overlay_contract]).to eq(original.merge(enrollment: nil, successor: nil))
+        described_class.with_overlay(overlay_contract: replacement) do
+          expect(described_class[:overlay_contract]).to eq(original.merge(replacement))
+          expect(Thread.new { described_class[:overlay_contract] }.value).to eq(original)
+        end
+        expect(described_class[:overlay_contract]).to eq(original.merge(enrollment: nil, successor: nil))
+      end
+
+      expect(described_class[:overlay_contract]).to eq(original)
+    end
+
+    it 'keeps concurrent overlays independent from each other and the loaded base' do
+      release = nil
+      worker = nil
+      described_class.merge_settings(:overlay_thread, { value: 'base', cases: ['old'] })
+      ready = Queue.new
+      release = Queue.new
+      worker = Thread.new do
+        described_class.with_overlay(overlay_thread: { value: false, cases: %w[old new] }) do
+          ready << true
+          release.pop
+          described_class[:overlay_thread]
+        end
+      end
+      ready.pop
+      described_class.with_overlay(overlay_thread: { value: 0 }) do
+        expect(described_class[:overlay_thread][:value]).to eq(0)
+        expect(Thread.new { described_class[:overlay_thread][:value] }.value).to eq('base')
+      end
+      release << true
+      expect(worker.value).to eq(value: false, cases: %w[old new])
+      expect(described_class[:overlay_thread]).to eq(value: 'base', cases: ['old'])
+    ensure
+      release&.push(true)
+      worker&.join
+    end
+
     it 'restores original value after the block' do
       described_class.merge_settings('mymod2', { host: 'localhost' })
       described_class.with_overlay(mymod2: { host: 'override' }) { nil }

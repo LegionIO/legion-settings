@@ -2,7 +2,7 @@
 
 The process-local, in-memory settings store for the [LegionIO](https://github.com/LegionIO/LegionIO) framework. Loads settings from JSON files, directories, and environment variables into a shared settings tree, exposed through `Legion::Settings[:key]`.
 
-**Version**: 1.4.9
+**Version**: 1.4.11
 
 ## Process-Local Settings Model
 
@@ -14,6 +14,8 @@ Think of `legion-settings` as **one big, process-local `Concurrent::Hash`-style 
 - **An in-memory object, not a persistence or synchronization service.** Files, environment variables, defaults, and resolved secrets populate the tree. Runtime changes do not automatically write back to those sources or broadcast to other processes.
 
 Request overlays provide scoped overrides without replacing the shared base tree. The `Concurrent::Hash`-style model does not mean every nested value is itself a concurrent hash or that an arbitrary sequence of reads and writes is atomic; callers must coordinate compound mutations.
+
+Nested overlays apply in order against the loaded base on every read. Reset a nested branch to `nil` before supplying its replacement to discard the old branch's keys and arrays. Leaving either block restores its enclosing view without changing the shared base. Explicit `false`, `0`, empty Strings and empty Arrays are retained; when both top-level key spellings exist, the symbol key wins. A top-level `nil` retains the loaded value. Ordinary nested Array merges remain unique unions unless their branch was reset first.
 
 ## Installation
 
